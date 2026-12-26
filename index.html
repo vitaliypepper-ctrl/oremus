@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="uk" data-cycle="1" data-theme="light" style="--fs: 1.15rem;">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Утреня — Літургія годин</title>
+  <meta name="theme-color" content="#f6f1e7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Утреня">
+  <link rel="preconnect" href="https://fonts.googleapis.com/">
+  <link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Lora:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+  <script>
+    (function () {
+      var m = document.cookie.match(/(?:^|; )lgcycle=([12])/);
+      var cyc = m ? m[1] : (localStorage.getItem('lgcycle') || '1');
+      document.documentElement.setAttribute('data-cycle', cyc);
+      var th = localStorage.getItem('utrenya_theme') || 'light';
+      document.documentElement.setAttribute('data-theme', th);
+      var fs = localStorage.getItem('utrenya_fs');
+      if (fs) document.documentElement.style.setProperty('--fs', fs + 'rem');
+    })();
+  </script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="./index.html" aria-label="Сьогодні">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <path d="M12 2v20M6 8h12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"></path>
+      </svg>
+      <span>Утреня</span>
+    </a>
+    <div class="tools">
+      <button id="fs-" type="button" aria-label="Зменшити шрифт">A−</button>
+      <button id="fs+" type="button" aria-label="Збільшити шрифт">A+</button>
+      <button id="theme" type="button" aria-label="Змінити тему">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="currentColor"></path>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <p class="date" id="lit-date">Завантаження…</p>
+      <h1 id="lit-title">Літургія годин — Утреня</h1>
+      <nav class="toc" aria-label="Зміст">
+        <a href="#korotke">Коротке читання</a>
+        <a class="c1" href="#chytannia1">І читання</a>
+        <a class="c1" href="#chytannia2">ІІ читання</a>
+        <a class="c2" href="#chytannia1b">І читання</a>
+        <a class="c2" href="#chytannia2b">ІІ читання</a>
+        <a href="#yevanhelie">Євангеліє</a>
+        <a href="#komentar">Коментар</a>
+        <a href="#rozdumy">Ісусова молитва</a>
+        <a href="#zakhariia">Пісня Захарії</a>
+      </nav>
+      <div class="cycsw top" role="group" aria-label="Цикл читань">
+        <span class="cyclab">Цикл читань</span>
+        <span class="seg">
+          <button type="button" data-set-cyc="1" aria-pressed="true">Річний</button>
+          <button type="button" data-set-cyc="2" aria-pressed="false" id="cyc2-label-top">Дворічний</button>
+        </span>
+      </div>
+    </div>
+
+    <article class="office" id="office">
+      <p class="loading">Завантаження текстів Утрені…</p>
+    </article>
+
+    <nav class="days" id="days-nav" aria-label="Навігація по днях">
+      <span id="prev-day"></span>
+      <button type="button" class="link-btn" id="open-archive">Усі дні</button>
+      <span id="next-day"></span>
+    </nav>
+
+    <footer id="lit-footer">
+      <p>Для особистої молитви. Тексти належать їхнім правовласникам.</p>
+    </footer>
+  </main>
+
+  <dialog id="archive-dialog" class="archive-dialog">
+    <div class="arch-head">
+      <strong>Архів днів</strong>
+      <button type="button" id="close-archive" aria-label="Закрити">✕</button>
+    </div>
+    <ul class="arch-list" id="arch-list"></ul>
+  </dialog>
+
+  <script src="./app.js"></script>
+</body>
+</html>
