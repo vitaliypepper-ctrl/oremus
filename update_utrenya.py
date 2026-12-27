@@ -2,11 +2,11 @@
 """
 Щоденний збір і формування Утрені (РКЦ, українською мовою) для GitHub Pages.
 Джерела:
-  1. credo.pro          — Утреня + Євангеліє дня
-  2. brewiarz.pl        — Година читань (річний цикл)
-  3. liturgiadelleore.it — Година читань (дворічний цикл / Ciclo biennale)
-  4. vangelodelgiorno.org — Коментар до Євангелія дня
-Переклад і форматування: Gemini API (безкоштовний рівень Google AI Studio).
+1. credo.pro           — Утреня + Євангеліє дня
+2. brewiarz.pl         — Година читань (річний цикл)
+3. liturgiadelleore.it — Година читань (дворічний цикл / Ciclo biennale)
+4. vangelodelgiorno.org — Коментар до Євангелія дня
+Переклад і форматування: Gemini API (Google AI Studio).
 """
 
 import argparse
@@ -24,7 +24,10 @@ from google import genai
 from google.genai import types
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-ROOT = Path(__file__).resolve().parent.parent
+
+# Автоматично визначає корінь репозиторію: працює і в корені, і в папці scripts/
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR.parent if SCRIPT_DIR.name == "scripts" else SCRIPT_DIR
 
 UA_DAYS = [
     "Понеділок", "Вівторок", "Середа", "Четвер",
@@ -49,7 +52,7 @@ HEADERS = {
 
 
 def fetch_html(url: str, encoding: str | None = None, timeout: int = 25) -> tuple[str, str]:
-    """Повертає (final_url, html_text) або ('', '') у разі помилки."""
+    """Повертає (final_url, html_text) або (url, '') у разі помилки."""
     try:
         resp = requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=True)
         resp.raise_for_status()
@@ -63,7 +66,8 @@ def fetch_html(url: str, encoding: str | None = None, timeout: int = 25) -> tupl
         return url, ""
 
 
-def extract_clean_text(html: str, max_chars: int = 26000) -> str:
+def extract_clean_text(html: str, max_chars: int = 60000) -> str:
+    """Очищує HTML від службових тегів і повертає повний текст (до 60 000 символів)."""
     if not html:
         return ""
     soup = BeautifulSoup(html, "lxml")
@@ -90,7 +94,9 @@ def fetch_credo_links() -> dict[str, str]:
 
         if not links["utrenya"] and ("утреня" in txt or "літургія годин" in txt):
             links["utrenya"] = href
-        if not links["gospel"] and ("літургійні читання" in txt or "читання на" in txt or "євангеліє" in txt):
+        if not links["gospel"] and (
+            "літургійні читання" in txt or "читання на" in txt or "євангеліє" in txt
+        ):
             links["gospel"] = href
 
     # Якщо посилання веде на загальну сторінку Літургії годин — шукаємо всередині "Утреня"
@@ -165,22 +171,29 @@ def build_with_gemini(day: datetime.date, raw: dict) -> dict:
 Ти — редактор католицької Літургії годин українською мовою (РКЦ в Україні).
 Сформуй повний JSON-об'єкт для веб-сторінки Утрені на дату: {date_display} ({day.isoformat()}).
 
-УВАЖНО ДОТРИМУЙСЯ ПРАВИЛ:
+КРИТИЧНІ ПРАВИЛА ПРОТИ СКОРОЧЕНЬ:
+- ЗАБОРОНЕНО скорочувати, переказувати, стискати, узагальнювати або ставити «...» чи «і т.д.» у псалмах, кантиках, читаннях, респонсоріях, Євангелії та коментарі.
+- Утреня має містити ВСІ псалми дня (не лише один псалом — усі 3 псалми/кантики), з кожною строфою, «Слава Отцю...» та повними антифонами до й після кожного псалма.
+- Година читань (і річний, і дворічний цикл): І читання та ІІ читання подавай повністю, без викидання абзаців, із повними респонсоріями.
+- Євангеліє дня та коментар подавай у повному обсязі, що є у вхідних даних.
+- Якщо вхідний текст із джерела порожній, відтвори відповідний літургійний текст максимально повно й збережи всі вірші/абзаци.
+
+УВАЖНО ДОТРИМУЙСЯ СТРУКТУРИ:
 1. УТРЕНЯ (credo.pro):
-   - Розділи текст Утрені з credo.pro на дві частини:
-     * `utrenya_part1_html`: Вступ ("Боже, прийди мені на допомогу..."), ГІМН, ПСАЛМОДІЯ (усі 3 псалми з антифонами та "Слава Отцю"), КОРОТКЕ ЧИТАННЯ (з id="korotke"), КОРОТКИЙ РЕСПОНСОРІЙ.
-     * `utrenya_part2_html`: починаючи з `<h2 class="part" id="zakhariia">АНТ. ДО ПІСНІ ЗАХАРІЇ</h2>`, Пісня Захарії, Прохання, Отче наш, Молитва, Благословення (і власні молитви спомину, якщо є).
-   - Зберігай літургійні рубрики у вигляді `<span class="r">В.</span>`, `<span class="r">У.</span>`, `<span class="r">*</span>`, `<span class="r">†</span>`, а заголовки частин як `<h2 class="part">...</h2>`.
+  - Розділи текст Утрені з credo.pro на дві частини:
+    - `utrenya_part1_html`: Вступ ("Боже, прийди мені на допомогу..."), ГІМН, ПСАЛМОДІЯ (усі 3 псалми повністю з антифонами та "Слава Отцю"), КОРОТКЕ ЧИТАННЯ (з id="korotke"), КОРОТКИЙ РЕСПОНСОРІЙ.
+    - `utrenya_part2_html`: починаючи з `<h2 class="part" id="zakhariia">АНТ. ДО ПІСНІ ЗАХАРІЇ</h2>`, Пісня Захарії (повністю, Лк 1, 68-79), Прохання, Отче наш, Молитва, Благословення (і власні молитви спомину, якщо є).
+  - Зберігай літургійні рубрики у вигляді `<span class="r">В.</span>`, `<span class="r">У.</span>`, `<span class="r">*</span>`, `<span class="r">†</span>`, а заголовки частин як `<h2 class="part">...</h2>`.
 2. ГОДИНА ЧИТАНЬ — РІЧНИЙ ЦИКЛ (з brewiarz.pl):
-   - `readings.annual.first`: Перше читання зі Святого Письма. Подай точний український біблійний текст у перекладі о. Івана Хоменка з номерами віршів `<sup>12</sup>...`. Додай заголовок, посилання (ref), перекладений українською респонсорій (`responsory_html` і `responsory_ref`).
-   - `readings.annual.second`: Друге читання (патристичне) — якісний богословський переклад з польської (brewiarz.pl) українською мовою + респонсорій.
+  - `readings.annual.first`: Перше читання зі Святого Письма. Подай точний український біблійний текст у перекладі о. Івана Хоменка з номерами віршів `<sup>12</sup>...`. Додай заголовок, посилання (ref), перекладений українською респонсорій (`responsory_html` і `responsory_ref`).
+  - `readings.annual.second`: Друге читання (патристичне) — повний якісний богословський переклад з польської (brewiarz.pl) українською мовою + повний респонсорій.
 3. ГОДИНА ЧИТАНЬ — ДВОРІЧНИЙ ЦИКЛ (з liturgiadelleore.it):
-   - `readings.biennial.first`: Перше читання зі Святого Письма з дворічного циклу — точний український текст у перекладі о. Івана Хоменка з `<sup>...</sup>` + респонсорій.
-   - `readings.biennial.second`: Друге читання (патристичне) — якісний переклад з італійської (liturgiadelleore.it) українською мовою + респонсорій.
+  - `readings.biennial.first`: Перше читання зі Святого Письма з дворічного циклу — точний повний український текст у перекладі о. Івана Хоменка з `<sup>...</sup>` + респонсорій.
+  - `readings.biennial.second`: Друге читання (патристичне) — повний якісний переклад з італійської (liturgiadelleore.it) українською мовою + повний респонсорій.
 4. ЄВАНГЕЛІЄ ДНЯ (`gospel`):
-   - Візьми український текст Євангелія дня з credo.pro (якщо відсутній — подай український літургійний переклад за vangelodelgiorno.org).
+  - Візьми повний український текст Євангелія дня з credo.pro (якщо відсутній — подай повний український літургійний переклад за vangelodelgiorno.org).
 5. КОМЕНТАР ДО ЄВАНГЕЛІЯ (`commentary`):
-   - Повний, якісний переклад українською мовою коментаря з vangelodelgiorno.org (заголовок, автор, короткий опис автора, повний текст коментаря у тегах `<p>...</p>`, назва твору).
+  - Повний, якісний переклад українською мовою коментаря з vangelodelgiorno.org (заголовок, автор, короткий опис автора, увесь текст коментаря у тегах `<p>...</p>`, назва твору).
 
 Поверни ВИКЛЮЧНО валідний JSON за такою структурою (без markdown-обгортки):
 {{
@@ -206,7 +219,7 @@ def build_with_gemini(day: datetime.date, raw: dict) -> dict:
 
 --- СИРІ ДАНІ З ДЖЕРЕЛ ---
 [1. CREDO.PRO — УТРЕНЯ]
-{raw['credo_utrenya'] or '(не завантажено — відтвори стандартну Утреню для цієї дати)'}
+{raw['credo_utrenya'] or '(не завантажено — відтвори повну стандартну Утреню для цієї дати без скорочень)'}
 
 [2. CREDO.PRO — ЄВАНГЕЛІЄ ДНЯ]
 {raw['credo_gospel'] or '(не завантажено — використай vangelodelgiorno.org)'}
@@ -227,6 +240,7 @@ def build_with_gemini(day: datetime.date, raw: dict) -> dict:
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             temperature=0.2,
+            max_output_tokens=32768,
         ),
     )
 
@@ -271,6 +285,7 @@ def main() -> None:
         target_day = datetime.datetime.now(KYIV_TZ).date()
 
     print(f"[INFO] Оновлення Утрені на {target_day.isoformat()}...")
+    print(f"[INFO] Коренева папка репозиторію: {ROOT}")
 
     credo_links = fetch_credo_links()
     _, credo_utrenya_html = fetch_html(credo_links["utrenya"]) if credo_links["utrenya"] else ("", "")
@@ -292,11 +307,21 @@ def main() -> None:
         "vangelo": vangelo_txt,
     }
 
+    print(
+        "[INFO] Обсяг завантажених текстів (символів): "
+        f"credo_utrenya={len(raw['credo_utrenya'])}, "
+        f"credo_gospel={len(raw['credo_gospel'])}, "
+        f"brewiarz={len(raw['brewiarz'])}, "
+        f"biennale={len(raw['biennale'])}, "
+        f"vangelo={len(raw['vangelo'])}"
+    )
+
     data = build_with_gemini(target_day, raw)
 
     # Збереження у today.json та архів d/YYYY-MM-DD.json
-    (ROOT / "d").mkdir(exist_ok=True)
-    day_path = ROOT / "d" / f"{target_day.isoformat()}.json"
+    day_dir = ROOT / "d"
+    day_dir.mkdir(parents=True, exist_ok=True)
+    day_path = day_dir / f"{target_day.isoformat()}.json"
     day_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     today_kyiv = datetime.datetime.now(KYIV_TZ).date()
