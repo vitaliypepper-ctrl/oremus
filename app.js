@@ -80,7 +80,7 @@
       fill.style.width = pct + '%';
     }
 
-    startBtn.addEventListener('click', () => {
+    startBtn?.addEventListener('click', () => {
       if (interval) {
         clearInterval(interval);
         interval = null;
@@ -88,8 +88,8 @@
         return;
       }
       if (remaining <= 0) remaining = totalSec;
-      doneMsg.hidden = true;
-      resetBtn.hidden = false;
+      if (doneMsg) doneMsg.hidden = true;
+      if (resetBtn) resetBtn.hidden = false;
       startBtn.textContent = 'Пауза';
       interval = setInterval(() => {
         remaining -= 1;
@@ -98,20 +98,20 @@
           clearInterval(interval);
           interval = null;
           startBtn.textContent = 'Почати 15 хвилин тиші';
-          doneMsg.hidden = false;
+          if (doneMsg) doneMsg.hidden = false;
           playChime();
         }
       }, 1000);
     });
 
-    resetBtn.addEventListener('click', () => {
+    resetBtn?.addEventListener('click', () => {
       if (interval) clearInterval(interval);
       interval = null;
       remaining = totalSec;
       render();
       startBtn.textContent = 'Почати 15 хвилин тиші';
-      resetBtn.hidden = true;
-      doneMsg.hidden = true;
+      if (resetBtn) resetBtn.hidden = true;
+      if (doneMsg) doneMsg.hidden = true;
     });
   }
 
@@ -123,7 +123,7 @@
   }
 
   function renderReadingBlock(id, kicker, h2Title, r) {
-    if (!r) return '';
+    if (!r || typeof r !== 'object') return '';
     return `
       <section class="block inserted" id="${id}">
         <p class="kicker">${esc(kicker)}</p>
@@ -132,15 +132,17 @@
         ${r.title ? `<p class="ttl">${esc(r.title)}</p>` : ''}
         ${r.body_html || ''}
         ${r.responsory_html ? `<p class="rub">Респонсорій ${r.responsory_ref ? `<span class="ref">${esc(r.responsory_ref)}</span>` : ''}</p><p class="resp">${r.responsory_html}</p>` : ''}
-        ${r.note ? `<p class="note">${r.note}</p>` : ''}
+        ${r.note ? `<p class="note">${esc(r.note)}</p>` : ''}
       </section>
     `;
   }
 
   function renderOffice(data) {
-    document.title = 'Утреня — ' + (data.date_display || data.date);
-    document.getElementById('lit-date').textContent = data.date_display || data.date;
-    document.getElementById('lit-title').textContent = data.title || 'Літургія годин — Утреня';
+    document.title = 'Утреня — ' + (data.date_display || data.date || '');
+    const dateEl = document.getElementById('lit-date');
+    const titleEl = document.getElementById('lit-title');
+    if (dateEl) dateEl.textContent = data.date_display || data.date || '';
+    if (titleEl) titleEl.textContent = data.title || 'Літургія годин — Утреня';
 
     const cyc2Label = data.biennial_label || 'Дворічний';
     const topCyc2 = document.getElementById('cyc2-label-top');
@@ -214,21 +216,24 @@
     `;
 
     const officeEl = document.getElementById('office');
-    officeEl.innerHTML =
-      (data.utrenya_part1_html || '') +
-      midSwitcher +
-      annualHtml +
-      biennialHtml +
-      gospelHtml +
-      commHtml +
-      meditationHtml +
-      (data.utrenya_part2_html || '');
+    if (officeEl) {
+      officeEl.innerHTML =
+        (data.utrenya_part1_html || '') +
+        midSwitcher +
+        annualHtml +
+        biennialHtml +
+        gospelHtml +
+        commHtml +
+        meditationHtml +
+        (data.utrenya_part2_html || '');
+    }
 
     setCycle(html.getAttribute('data-cycle') || '1');
     initTimer();
 
-    if (data.sources_html) {
-      document.getElementById('lit-footer').innerHTML =
+    const footerEl = document.getElementById('lit-footer');
+    if (footerEl && data.sources_html) {
+      footerEl.innerHTML =
         `<p>Джерела: ${data.sources_html}</p><p>Для особистої молитви. Тексти належать їхнім правовласникам.</p>`;
     }
   }
@@ -244,22 +249,24 @@
       const prevEl = document.getElementById('prev-day');
       const nextEl = document.getElementById('next-day');
 
-      if (idx >= 0 && idx + 1 < list.length) {
+      if (prevEl && idx >= 0 && idx + 1 < list.length) {
         const prev = list[idx + 1];
         prevEl.innerHTML = `<a href="?date=${prev.date}">← Попередній день</a>`;
       }
-      if (idx > 0) {
+      if (nextEl && idx > 0) {
         const next = list[idx - 1];
         nextEl.innerHTML = `<a href="?date=${next.date}">Наступний день →</a>`;
       }
 
       const ul = document.getElementById('arch-list');
-      ul.innerHTML = list
-        .map(
-          (item) =>
-            `<li><a href="?date=${item.date}"><strong>${esc(item.date_display || item.date)}</strong><small>${esc(item.title || '')}</small></a></li>`
-        )
-        .join('');
+      if (ul) {
+        ul.innerHTML = list
+          .map(
+            (item) =>
+              `<li><a href="?date=${item.date}"><strong>${esc(item.date_display || item.date)}</strong><small>${esc(item.title || '')}</small></a></li>`
+          )
+          .join('');
+      }
     } catch (_) {}
   }
 
@@ -281,8 +288,11 @@
       renderOffice(data);
       loadArchive(data.date);
     } catch (err) {
-      document.getElementById('office').innerHTML =
-        `<p class="loading">Не вдалося завантажити тексти (${esc(err.message)}). Запустіть workflow оновлення в GitHub Actions.</p>`;
+      const officeEl = document.getElementById('office');
+      if (officeEl) {
+        officeEl.innerHTML =
+          `<p class="loading">Не вдалося завантажити тексти (${esc(err.message)}). Запустіть workflow оновлення в GitHub Actions.</p>`;
+      }
     }
   }
 
