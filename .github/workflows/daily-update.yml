@@ -34,9 +34,9 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if [ -n "${{ github.event.inputs.date }}" ]; then
-            python scripts/update_utrenya.py --date "${{ github.event.inputs.date }}"
+            python update_utrenya.py --date "${{ github.event.inputs.date }}"
           else
-            python scripts/update_utrenya.py
+            python update_utrenya.py
           fi
 
       - name: Зберегти оновлення в репозиторій
