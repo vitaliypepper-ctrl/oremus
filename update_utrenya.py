@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 """
 Щоденний збір і формування Утрені (РКЦ, українською мовою) для GitHub Pages.
-Джерела:
-1. credo.pro           — Утреня + Євангеліє дня
-2. brewiarz.pl         — Година читань (річний цикл)
-3. liturgiadelleore.it — Година читань (дворічний цикл / Ciclo biennale)
-4. vangelodelgiorno.org — Коментар до Євангелія дня
-Переклад і форматування: Gemini API (Google AI Studio).
+Генерація розбита на 3 запити до Gemini API, щоб уникнути скорочень і обрізань.
 """
 
 import argparse
@@ -25,7 +20,6 @@ from google.genai import types
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# Автоматично визначає корінь репозиторію: працює і в корені, і в папці scripts/
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent if SCRIPT_DIR.name == "scripts" else SCRIPT_DIR
 
@@ -50,9 +44,13 @@ HEADERS = {
     "Accept-Language": "uk-UA,uk;q=0.9,pl;q=0.8,it;q=0.7",
 }
 
+MODEL_CANDIDATES = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+]
+
 
 def fetch_html(url: str, encoding: str | None = None, timeout: int = 25) -> tuple[str, str]:
-    """Повертає (final_url, html_text) або (url, '') у разі помилки."""
     try:
         resp = requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=True)
         resp.raise_for_status()
@@ -66,8 +64,7 @@ def fetch_html(url: str, encoding: str | None = None, timeout: int = 25) -> tupl
         return url, ""
 
 
-def extract_clean_text(html: str, max_chars: int = 60000) -> str:
-    """Очищує HTML від службових тегів і повертає повний текст (до 60 000 символів)."""
+def extract_clean_text(html: str, max_chars: int = 50000) -> str:
     if not html:
         return ""
     soup = BeautifulSoup(html, "lxml")
@@ -79,7 +76,6 @@ def extract_clean_text(html: str, max_chars: int = 60000) -> str:
 
 
 def fetch_credo_links() -> dict[str, str]:
-    """Знаходить на головній сторінці credo.pro посилання на сьогоднішню Утреню та Євангеліє."""
     _, home_html = fetch_html("https://credo.pro/")
     links = {"utrenya": "", "gospel": ""}
     if not home_html:
@@ -99,7 +95,6 @@ def fetch_credo_links() -> dict[str, str]:
         ):
             links["gospel"] = href
 
-    # Якщо посилання веде на загальну сторінку Літургії годин — шукаємо всередині "Утреня"
     if links["utrenya"] and "utren" not in links["utrenya"].lower():
         _, lg_html = fetch_html(links["utrenya"])
         if lg_html:
@@ -115,11 +110,9 @@ def fetch_credo_links() -> dict[str, str]:
 
 
 def fetch_brewiarz(day: datetime.date) -> tuple[str, str]:
-    """Завантажує Godzina czytań з brewiarz.pl для заданої дати."""
     rm = ROMAN_MONTHS[day.month]
     yy = str(day.year)[2:]
     ddmm = day.strftime("%d%m")
-
     candidates = [
         f"https://brewiarz.pl/{rm}_{yy}/{ddmm}p/godzczyt.php3",
         f"https://brewiarz.pl/{rm}_{yy}/{ddmm}/godzczyt.php3",
@@ -133,7 +126,6 @@ def fetch_brewiarz(day: datetime.date) -> tuple[str, str]:
 
 
 def fetch_liturgia_biennale(day: datetime.date) -> tuple[str, str]:
-    """Завантажує дворічний цикл (Ciclo biennale) з liturgiadelleore.it."""
     d_str = day.strftime("%d/%m/%Y")
     url = (
         f"https://www.liturgiadelleore.it/biennale/Ciclo.php"
@@ -144,12 +136,31 @@ def fetch_liturgia_biennale(day: datetime.date) -> tuple[str, str]:
 
 
 def fetch_vangelo(day: datetime.date) -> tuple[str, str]:
-    """Завантажує Євангеліє та коментар з vangelodelgiorno.org."""
     url = f"https://vangelodelgiorno.org/IT/gospel/{day.isoformat()}"
     final_url, html = fetch_html(url)
     if not html or len(html) < 1000:
         final_url, html = fetch_html("https://vangelodelgiorno.org/IT/gospel")
     return final_url, extract_clean_text(html)
+
+
+def ask_gemini_json(client: genai.Client, prompt: str, max_tokens: int = 16384) -> dict:
+    last_err = None
+    for model_name in MODEL_CANDIDATES:
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.2,
+                    max_output_tokens=max_tokens,
+                ),
+            )
+            return json.loads(resp.text)
+        except Exception as exc:
+            last_err = exc
+            print(f"[WARN] Модель {model_name} не спрацювала: {exc}", file=sys.stderr)
+    raise RuntimeError(f"Усі кандидати моделей Gemini повернули помилку: {last_err}")
 
 
 def build_with_gemini(day: datetime.date, raw: dict) -> dict:
@@ -163,95 +174,91 @@ def build_with_gemini(day: datetime.date, raw: dict) -> dict:
     client = genai.Client(api_key=api_key)
     date_display = f"{UA_DAYS[day.weekday()]}, {day.day} {UA_MONTHS_GEN[day.month]} {day.year}"
     biennial_year = "I" if (day.year % 2 == 1) else "II"
-    # Літургійний рік починається з Адвенту (приблизно кінець листопада / грудень)
     if day.month == 12 or (day.month == 11 and day.day >= 27):
         biennial_year = "I" if ((day.year + 1) % 2 == 1) else "II"
 
-    prompt = f"""
-Ти — редактор католицької Літургії годин українською мовою (РКЦ в Україні).
-Сформуй повний JSON-об'єкт для веб-сторінки Утрені на дату: {date_display} ({day.isoformat()}).
+    # 1. Утреня (частина 1 + частина 2)
+    p1 = f"""
+Ти — редактор католицької Літургії годин (РКЦ в Україні).
+Дата: {date_display} ({day.isoformat()}).
+ЗАБОРОНЕНО скорочувати, переказувати або ставити «...».
+Подай ПОВНУ Утреню українською: вступ, гімн, УСІ 3 псалми/кантики з антифонами до й після кожного псалма та «Слава Отцю...», коротке читання (id="korotke"), короткий респонсорій, а в part2 — антифон і повну Пісню Захарії (Лк 1, 68-79), прохання, Отче наш, молитву й благословення.
+Використовуй теги <span class="r">В.</span>, <span class="r">У.</span>, <span class="r">*</span>, <span class="r">†</span>, <h2 class="part">.
+Поверни ТІЛЬКИ JSON:
+{{"title":"...","utrenya_part1_html":"...","utrenya_part2_html":"..."}}
 
-КРИТИЧНІ ПРАВИЛА ПРОТИ СКОРОЧЕНЬ:
-- ЗАБОРОНЕНО скорочувати, переказувати, стискати, узагальнювати або ставити «...» чи «і т.д.» у псалмах, кантиках, читаннях, респонсоріях, Євангелії та коментарі.
-- Утреня має містити ВСІ псалми дня (не лише один псалом — усі 3 псалми/кантики), з кожною строфою, «Слава Отцю...» та повними антифонами до й після кожного псалма.
-- Година читань (і річний, і дворічний цикл): І читання та ІІ читання подавай повністю, без викидання абзаців, із повними респонсоріями.
-- Євангеліє дня та коментар подавай у повному обсязі, що є у вхідних даних.
-- Якщо вхідний текст із джерела порожній, відтвори відповідний літургійний текст максимально повно й збережи всі вірші/абзаци.
+Джерело credo.pro:
+{raw['credo_utrenya'] or '(не завантажено — відтвори повну стандартну Утреню для цієї дати)'}
+"""
+    part_office = ask_gemini_json(client, p1, max_tokens=16384)
 
-УВАЖНО ДОТРИМУЙСЯ СТРУКТУРИ:
-1. УТРЕНЯ (credo.pro):
-  - Розділи текст Утрені з credo.pro на дві частини:
-    - `utrenya_part1_html`: Вступ ("Боже, прийди мені на допомогу..."), ГІМН, ПСАЛМОДІЯ (усі 3 псалми повністю з антифонами та "Слава Отцю"), КОРОТКЕ ЧИТАННЯ (з id="korotke"), КОРОТКИЙ РЕСПОНСОРІЙ.
-    - `utrenya_part2_html`: починаючи з `<h2 class="part" id="zakhariia">АНТ. ДО ПІСНІ ЗАХАРІЇ</h2>`, Пісня Захарії (повністю, Лк 1, 68-79), Прохання, Отче наш, Молитва, Благословення (і власні молитви спомину, якщо є).
-  - Зберігай літургійні рубрики у вигляді `<span class="r">В.</span>`, `<span class="r">У.</span>`, `<span class="r">*</span>`, `<span class="r">†</span>`, а заголовки частин як `<h2 class="part">...</h2>`.
-2. ГОДИНА ЧИТАНЬ — РІЧНИЙ ЦИКЛ (з brewiarz.pl):
-  - `readings.annual.first`: Перше читання зі Святого Письма. Подай точний український біблійний текст у перекладі о. Івана Хоменка з номерами віршів `<sup>12</sup>...`. Додай заголовок, посилання (ref), перекладений українською респонсорій (`responsory_html` і `responsory_ref`).
-  - `readings.annual.second`: Друге читання (патристичне) — повний якісний богословський переклад з польської (brewiarz.pl) українською мовою + повний респонсорій.
-3. ГОДИНА ЧИТАНЬ — ДВОРІЧНИЙ ЦИКЛ (з liturgiadelleore.it):
-  - `readings.biennial.first`: Перше читання зі Святого Письма з дворічного циклу — точний повний український текст у перекладі о. Івана Хоменка з `<sup>...</sup>` + респонсорій.
-  - `readings.biennial.second`: Друге читання (патристичне) — повний якісний переклад з італійської (liturgiadelleore.it) українською мовою + повний респонсорій.
-4. ЄВАНГЕЛІЄ ДНЯ (`gospel`):
-  - Візьми повний український текст Євангелія дня з credo.pro (якщо відсутній — подай повний український літургійний переклад за vangelodelgiorno.org).
-5. КОМЕНТАР ДО ЄВАНГЕЛІЯ (`commentary`):
-  - Повний, якісний переклад українською мовою коментаря з vangelodelgiorno.org (заголовок, автор, короткий опис автора, увесь текст коментаря у тегах `<p>...</p>`, назва твору).
-
-Поверни ВИКЛЮЧНО валідний JSON за такою структурою (без markdown-обгортки):
+    # 2. Година читань (річний + дворічний цикл)
+    p2 = f"""
+Ти — редактор католицької Літургії годин (РКЦ). Дата: {date_display} ({day.isoformat()}).
+ЗАБОРОНЕНО скорочувати або переказувати читання й респонсорії.
+Сформуй повні І та ІІ читання для річного циклу (переклад Біблії о. І. Хоменка з <sup>...</sup> для першого; повний переклад з brewiarz.pl для другого) і дворічного циклу (о. Хоменко для першого; повний переклад з liturgiadelleore.it для другого).
+Поверни ТІЛЬКИ JSON:
 {{
-  "date": "{day.isoformat()}",
-  "date_display": "{date_display}",
-  "title": "Назва літургійного дня / спомину українською",
-  "biennial_label": "Дворічний · рік {biennial_year}",
-  "utrenya_part1_html": "...",
-  "readings": {{
-    "annual": {{
-      "first": {{"source": "...", "ref": "...", "title": "...", "body_html": "...", "responsory_ref": "...", "responsory_html": "...", "note": "Біблійний текст — переклад о. Івана Хоменка."}},
-      "second": {{"source": "...", "ref": "...", "title": "...", "body_html": "...", "responsory_ref": "...", "responsory_html": "...", "note": "Переклад з польської редакції Літургії годин (brewiarz.pl)."}}
-    }},
-    "biennial": {{
-      "first": {{"source": "...", "ref": "...", "title": "...", "body_html": "...", "responsory_ref": "...", "responsory_html": "...", "note": "Біблійний текст — переклад о. Івана Хоменка."}},
-      "second": {{"source": "...", "ref": "...", "title": "...", "body_html": "...", "responsory_ref": "...", "responsory_html": "...", "note": "Переклад з італійської редакції дворічного циклу (liturgiadelleore.it)."}}
-    }}
+  "annual": {{
+    "first": {{"source":"...","ref":"...","title":"...","body_html":"...","responsory_ref":"...","responsory_html":"...","note":"Біблійний текст — переклад о. Івана Хоменка."}},
+    "second": {{"source":"...","ref":"...","title":"...","body_html":"...","responsory_ref":"...","responsory_html":"...","note":"Переклад з польської редакції Літургії годин (brewiarz.pl)."}}
   }},
-  "gospel": {{"ref": "...", "body_html": "..."}},
-  "commentary": {{"title": "...", "author": "...", "author_bio": "...", "body_html": "...", "work": "...", "url": "{raw['vangelo_url']}"}},
-  "utrenya_part2_html": "..."
+  "biennial": {{
+    "first": {{"source":"...","ref":"...","title":"...","body_html":"...","responsory_ref":"...","responsory_html":"...","note":"Біблійний текст — переклад о. Івана Хоменка."}},
+    "second": {{"source":"...","ref":"...","title":"...","body_html":"...","responsory_ref":"...","responsory_html":"...","note":"Переклад з італійської редакції дворічного циклу (liturgiadelleore.it)."}}
+  }}
 }}
 
---- СИРІ ДАНІ З ДЖЕРЕЛ ---
-[1. CREDO.PRO — УТРЕНЯ]
-{raw['credo_utrenya'] or '(не завантажено — відтвори повну стандартну Утреню для цієї дати без скорочень)'}
-
-[2. CREDO.PRO — ЄВАНГЕЛІЄ ДНЯ]
-{raw['credo_gospel'] or '(не завантажено — використай vangelodelgiorno.org)'}
-
-[3. BREWIARZ.PL — GODZINA CZYTAN (РІЧНИЙ ЦИКЛ)]
+brewiarz.pl:
 {raw['brewiarz'] or '(не завантажено)'}
 
-[4. LITURGIADELLEORE.IT — CICLO BIENNALE (ДВОРІЧНИЙ ЦИКЛ)]
+liturgiadelleore.it:
 {raw['biennale'] or '(не завантажено)'}
+"""
+    part_readings = ask_gemini_json(client, p2, max_tokens=16384)
 
-[5. VANGELODELGIORNO.ORG — ЄВАНГЕЛІЄ ТА КОМЕНТАР]
+    # 3. Євангеліє та коментар
+    p3 = f"""
+Дата: {date_display} ({day.isoformat()}).
+Подай ПОВНИЙ український текст Євангелія дня та ПОВНИЙ переклад коментаря з vangelodelgiorno.org (без скорочень, у тегах <p>...</p>).
+Поверни ТІЛЬКИ JSON:
+{{
+  "gospel": {{"ref":"...","body_html":"..."}},
+  "commentary": {{"title":"...","author":"...","author_bio":"...","body_html":"...","work":"..."}}
+}}
+
+credo.pro Євангеліє:
+{raw['credo_gospel'] or '(не завантажено)'}
+
+vangelodelgiorno.org:
 {raw['vangelo'] or '(не завантажено)'}
 """
+    part_gospel = ask_gemini_json(client, p3, max_tokens=8192)
 
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            temperature=0.2,
-            max_output_tokens=32768,
+    comm = part_gospel.get("commentary") or {}
+    comm["url"] = raw["vangelo_url"] or "https://vangelodelgiorno.org/IT/gospel"
+
+    data = {
+        "date": day.isoformat(),
+        "date_display": date_display,
+        "title": part_office.get("title") or f"Утреня · {date_display}",
+        "biennial_label": f"Дворічний · рік {biennial_year}",
+        "utrenya_part1_html": part_office.get("utrenya_part1_html") or "",
+        "readings": {
+            "annual": part_readings.get("annual") or {},
+            "biennial": part_readings.get("biennial") or {},
+        },
+        "gospel": part_gospel.get("gospel") or {},
+        "commentary": comm,
+        "utrenya_part2_html": part_office.get("utrenya_part2_html") or "",
+        "sources_html": (
+            f'Утреня — <a href="{raw["credo_utrenya_url"] or "https://credo.pro/"}" target="_blank" rel="noopener">CREDO.pro</a>; '
+            f'І та ІІ читання — <a href="{raw["brewiarz_url"]}" target="_blank" rel="noopener">brewiarz.pl</a>; '
+            f'дворічний цикл — <a href="{raw["biennale_url"]}" target="_blank" rel="noopener">liturgiadelleore.it</a>; '
+            f'Євангеліє — <a href="{raw["credo_gospel_url"] or "https://credo.pro/"}" target="_blank" rel="noopener">CREDO.pro</a>; '
+            f'Коментар — <a href="{raw["vangelo_url"]}" target="_blank" rel="noopener">vangelodelgiorno.org</a>.'
         ),
-    )
-
-    data = json.loads(response.text)
-    data["sources_html"] = (
-        f'Утреня — <a href="{raw["credo_utrenya_url"] or "https://credo.pro/"}" target="_blank" rel="noopener">CREDO.pro</a>; '
-        f'І та ІІ читання — <a href="{raw["brewiarz_url"]}" target="_blank" rel="noopener">brewiarz.pl</a>; '
-        f'дворічний цикл — <a href="{raw["biennale_url"]}" target="_blank" rel="noopener">liturgiadelleore.it</a>; '
-        f'Євангеліє — <a href="{raw["credo_gospel_url"] or "https://credo.pro/"}" target="_blank" rel="noopener">CREDO.pro</a>; '
-        f'Коментар — <a href="{raw["vangelo_url"]}" target="_blank" rel="noopener">vangelodelgiorno.org</a>.'
-    )
+    }
     return data
 
 
@@ -279,13 +286,8 @@ def main() -> None:
     parser.add_argument("--date", help="Дата у форматі YYYY-MM-DD (за замовчуванням — сьогодні за Києвом)")
     args = parser.parse_args()
 
-    if args.date:
-        target_day = datetime.date.fromisoformat(args.date)
-    else:
-        target_day = datetime.datetime.now(KYIV_TZ).date()
-
-    print(f"[INFO] Оновлення Утрені на {target_day.isoformat()}...")
-    print(f"[INFO] Коренева папка репозиторію: {ROOT}")
+    target_day = datetime.date.fromisoformat(args.date) if args.date else datetime.datetime.now(KYIV_TZ).date()
+    print(f"[INFO] Оновлення Утрені на {target_day.isoformat()} (ROOT={ROOT})...")
 
     credo_links = fetch_credo_links()
     _, credo_utrenya_html = fetch_html(credo_links["utrenya"]) if credo_links["utrenya"] else ("", "")
@@ -308,7 +310,7 @@ def main() -> None:
     }
 
     print(
-        "[INFO] Обсяг завантажених текстів (символів): "
+        "[INFO] Обсяг завантажених текстів: "
         f"credo_utrenya={len(raw['credo_utrenya'])}, "
         f"credo_gospel={len(raw['credo_gospel'])}, "
         f"brewiarz={len(raw['brewiarz'])}, "
@@ -318,7 +320,6 @@ def main() -> None:
 
     data = build_with_gemini(target_day, raw)
 
-    # Збереження у today.json та архів d/YYYY-MM-DD.json
     day_dir = ROOT / "d"
     day_dir.mkdir(parents=True, exist_ok=True)
     day_path = day_dir / f"{target_day.isoformat()}.json"
@@ -329,7 +330,7 @@ def main() -> None:
         (ROOT / "today.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     update_archive(data)
-    print(f"[OK] Успішно збережено {day_path} та оновлено today.json")
+    print(f"[OK] Збережено {day_path}, today.json та archive.json")
 
 
 if __name__ == "__main__":
