@@ -46,6 +46,7 @@ jobs:
           mkdir -p d
           git add -A today.json archive.json d/
 
+
           if git diff --staged --quiet; then
             echo "Змін немає."
           else
