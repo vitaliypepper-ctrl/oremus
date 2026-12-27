@@ -2,7 +2,6 @@ name: Щоденне оновлення Утрені
 
 on:
   schedule:
-    # Щодня о 01:30 UTC (03:30 взимку / 04:30 влітку за київським часом)
     - cron: '30 1 * * *'
   workflow_dispatch:
     inputs:
@@ -41,12 +40,10 @@ jobs:
 
       - name: Зберегти оновлення в репозиторій
         run: |
+          mkdir -p d
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          mkdir -p d
           git add -A today.json archive.json d/
-
-
           if git diff --staged --quiet; then
             echo "Змін немає."
           else
